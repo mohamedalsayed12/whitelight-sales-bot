@@ -17,7 +17,8 @@ class Settings(BaseSettings):
     admin_email: str = ""
     admin_password: str = ""
     admin_full_name: str = "Admin"
-    sample_leads: bool = True
+    # Off unless asked for: the sample salesmen share a password that is in the README.
+    sample_leads: bool = False
 
 
 settings = Settings()

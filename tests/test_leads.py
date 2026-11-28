@@ -1,3 +1,5 @@
+import csv
+import io
 from datetime import timedelta
 
 from app.database import SessionLocal
@@ -116,3 +118,62 @@ def test_a_late_new_lead_is_counted(client, add_user, login):
     assert report["new_leads"] == 1
     assert report["by_salesman"][0]["late"] == 1
     assert report["sample_data"] is False
+
+
+def _add_lead(salesman_id: int | None, name: str = "Late Cafe", phone: str = "") -> int:
+    db = SessionLocal()
+    try:
+        lead = Lead(
+            name=name,
+            category="Restaurant",
+            area="Hoora",
+            summary="New restaurant",
+            score=40,
+            reasons="[]",
+            status=LeadStatus.new,
+            source=LeadSource.hand,
+            phone=phone,
+            pitch_hook="",
+            assigned_salesman_id=salesman_id,
+            is_sample=False,
+        )
+        db.add(lead)
+        db.commit()
+        return lead.id
+    finally:
+        db.close()
+
+
+def test_moving_a_lead_back_clears_its_quote_date(client, add_user, login):
+    salesman = add_user(email="sam@example.com", role=UserRole.salesman, full_name="Sam")
+    token = login("sam@example.com")
+    lead_id = _add_lead(salesman.id)
+
+    won = client.post(f"/leads/{lead_id}/status", headers=_headers(token), json={"status": "won"})
+    undone = client.post(
+        f"/leads/{lead_id}/status", headers=_headers(token), json={"status": "contacted"}
+    )
+
+    assert won.json()["quote_sent_on"] == bahrain_today().isoformat()
+    assert undone.status_code == 200
+    assert undone.json()["status"] == "contacted"
+    assert undone.json()["quote_sent_on"] is None
+
+
+def test_export_neutralises_spreadsheet_formulas(client, add_user, login):
+    salesman = add_user(email="sam@example.com", role=UserRole.salesman, full_name="Sam")
+    add_user(email="manager@example.com", role=UserRole.manager, full_name="Maha")
+    manager = login("manager@example.com")
+    _add_lead(salesman.id, name='=HYPERLINK("http://evil.example","x")', phone="+97317000000")
+    _add_lead(None, name="@SUM(1+1)", phone="=1+1")
+
+    exported = client.get("/leads/export", headers=_headers(manager))
+
+    rows = list(csv.reader(io.StringIO(exported.text)))
+    assert exported.status_code == 200
+    assert rows[1][0] == "'=HYPERLINK(\"http://evil.example\",\"x\")"
+    assert rows[1][6] == "Sam"
+    assert rows[1][7] == "+97317000000"
+    assert rows[2][0] == "'@SUM(1+1)"
+    assert rows[2][6] == ""
+    assert rows[2][7] == "'=1+1"

@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.models import Cheque, Order, OrderLine, OrderStatus
 from app.services import accounts
-from app.services.stock import PLACES, ReorderItem, reorder_list
+from app.services.money import money
+from app.services.stock import ReorderItem, reorder_list
 
 
 @dataclass
@@ -36,8 +37,10 @@ def daily_summary(db: Session) -> DailySummary:
         Order.status != OrderStatus.cancelled,
     )
     orders_today = db.scalar(select(func.count(Order.id)).where(*placed)) or 0
+    # Round each line to the fils first, as an invoice would, then add them up.
+    # Postgres rounds numeric halves away from zero, the same as money().
     orders_total = db.scalar(
-        select(func.coalesce(func.sum(OrderLine.quantity * OrderLine.unit_price), 0))
+        select(func.coalesce(func.sum(func.round(OrderLine.quantity * OrderLine.unit_price, 3)), 0))
         .join(Order, OrderLine.order_id == Order.id)
         .where(*placed)
     )
@@ -58,4 +61,4 @@ def daily_summary(db: Session) -> DailySummary:
 
 
 def _money(value: Decimal | int) -> Decimal:
-    return Decimal(value).quantize(PLACES)
+    return money(value)

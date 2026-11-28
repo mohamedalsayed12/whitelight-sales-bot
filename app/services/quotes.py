@@ -7,9 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.models import Client, Product, Quote, QuoteLine, User, UserRole, utcnow
 from app.services.accounts import ClientNotAllowed, ClientNotFound, bahrain_today
+from app.services.money import ZERO, line_amount, money
 from app.services.orders import InvalidOrder, NewLine, price_lines
-
-PLACES = Decimal("0.001")
 
 
 class QuoteNotFound(Exception):
@@ -31,6 +30,10 @@ class QuoteLineView:
     quantity: Decimal
     unit_price: Decimal
 
+    @property
+    def amount(self) -> Decimal:
+        return line_amount(self.quantity, self.unit_price)
+
 
 @dataclass
 class QuoteView:
@@ -44,8 +47,8 @@ class QuoteView:
 
     @property
     def total(self) -> Decimal:
-        amount = sum((line.quantity * line.unit_price for line in self.lines), Decimal("0"))
-        return amount.quantize(PLACES)
+        """The sum of the rounded line amounts, so the PDF lines add up to it."""
+        return money(sum((line.amount for line in self.lines), ZERO))
 
 
 def create_quote(

@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
+import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -16,10 +17,17 @@ JWT_ALGORITHM = "HS256"
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
+# Checked against when the email is unknown, so a wrong email takes as long
+# as a wrong password and the response time does not reveal who has an account.
+_UNKNOWN_USER_HASH = bcrypt.hashpw(b"no such user", bcrypt.gensalt()).decode("utf-8")
+
 
 def authenticate(db: Session, email: str, password: str) -> User | None:
     user = get_user_by_email(db, email)
-    if user is None or not verify_password(password, user.hashed_password):
+    if user is None:
+        verify_password(password, _UNKNOWN_USER_HASH)
+        return None
+    if not verify_password(password, user.hashed_password):
         return None
     return user
 

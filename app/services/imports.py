@@ -8,8 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Client, ClientType, Invoice, Product
-
-MONEY_PLACES = Decimal("0.001")
+from app.services.money import MAX_AMOUNT, PLACES
 STOCK_COLUMNS = {"sku", "name", "quantity"}
 INVOICE_COLUMNS = {
     "client",
@@ -177,12 +176,17 @@ def _parse_decimal(value: str, field_name: str) -> Decimal:
         number = Decimal(value.replace(",", ""))
     except InvalidOperation:
         raise ValueError(f"{field_name} must be a number") from None
-    if not number.is_finite() or number < 0:
-        raise ValueError(f"{field_name} cannot be negative" if number < 0 else f"{field_name} must be a number")
+    # NaN has to be caught before any comparison: Decimal("NaN") < 0 raises.
+    if not number.is_finite():
+        raise ValueError(f"{field_name} must be a number")
+    if number < 0:
+        raise ValueError(f"{field_name} cannot be negative")
     exponent = number.as_tuple().exponent
     if isinstance(exponent, int) and exponent < -3:
         raise ValueError(f"{field_name} can have at most 3 decimal places")
-    return number.quantize(MONEY_PLACES)
+    if number > MAX_AMOUNT:
+        raise ValueError(f"{field_name} cannot be more than {MAX_AMOUNT}")
+    return number.quantize(PLACES)
 
 
 def _parse_date(value: str, field_name: str) -> date:

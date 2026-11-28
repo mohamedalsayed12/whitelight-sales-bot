@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, mo
 
 from app.models import ChequeStatus, LeadSource, LeadStatus, OrderStatus, PriceListName, UserRole
 from app.services.accounts import AccountStatus
+from app.services.money import MAX_AMOUNT
 from app.services.passwords import validate_password
 
 
@@ -101,6 +102,8 @@ def _three_places(value: Decimal, field_name: str) -> Decimal:
     exponent = value.as_tuple().exponent
     if isinstance(exponent, int) and exponent < -3:
         raise ValueError(f"{field_name} can have at most 3 decimal places")
+    if abs(value) > MAX_AMOUNT:
+        raise ValueError(f"{field_name} cannot be more than {MAX_AMOUNT}")
     return value.quantize(Decimal("0.001"))
 
 
