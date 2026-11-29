@@ -4,8 +4,6 @@ The file is plain text in a PDF wrapper so a salesman can send it on WhatsApp.
 No PDF library: a quote is one page, and the project stays on the current stack.
 """
 
-from decimal import Decimal
-
 from app.services.quotes import QuoteView
 
 PAGE_WIDTH = 595
@@ -30,10 +28,9 @@ def _lines(quote: QuoteView) -> list[str]:
         "",
     ]
     for line in quote.lines:
-        amount = (line.quantity * line.unit_price).quantize(Decimal("0.001"))
         rows.append(f"{line.sku}  {line.name}")
         rows.append(
-            f"  {line.quantity} x {line.unit_price} BHD = {amount:.3f} BHD"
+            f"  {line.quantity} x {line.unit_price} BHD = {line.amount:.3f} BHD"
         )
     rows.append("")
     rows.append(f"Total: {quote.total:.3f} BHD")

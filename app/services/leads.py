@@ -14,6 +14,7 @@ SOURCE_LABELS = {
     LeadSource.hand: "Added by hand",
     LeadSource.referral: "Referral",
 }
+QUOTED = (LeadStatus.quote_sent, LeadStatus.won)
 
 
 class LeadNotFound(Exception):
@@ -123,8 +124,13 @@ def change_status(db: Session, user: User, lead_id: int, status: LeadStatus) -> 
     if user.role == UserRole.salesman and lead.assigned_salesman_id != user.id:
         raise LeadNotAllowed
     lead.status = status
-    if status in (LeadStatus.quote_sent, LeadStatus.won) and lead.quote_sent_on is None:
-        lead.quote_sent_on = accounts.bahrain_today()
+    if status in QUOTED:
+        if lead.quote_sent_on is None:
+            lead.quote_sent_on = accounts.bahrain_today()
+    else:
+        # Moving a lead back (for example a mis-click on "won") must not
+        # leave a quote date behind on a lead that has no quote.
+        lead.quote_sent_on = None
     db.commit()
     return get_lead(db, user, lead.id)
 
@@ -164,7 +170,7 @@ def overview(db: Session) -> Overview:
     for lead in week_leads:
         new_leads += 1
         moved = lead.status != LeadStatus.new
-        quoted = lead.status in (LeadStatus.quote_sent, LeadStatus.won)
+        quoted = lead.status in QUOTED
         did_win = lead.status == LeadStatus.won
         late = lead.status == LeadStatus.new and lead.contact_by is not None and lead.contact_by < today
         if moved:
@@ -243,8 +249,14 @@ def overview(db: Session) -> Overview:
     )
 
 
-def rows_for_export(db: Session) -> list[Lead]:
-    return list(db.scalars(select(Lead).order_by(Lead.score.desc(), Lead.id)).all())
+def rows_for_export(db: Session) -> list[tuple[Lead, str]]:
+    """Every lead with its salesman's name, or "" when nobody has it yet."""
+    rows = db.execute(
+        select(Lead, User.full_name)
+        .outerjoin(User, Lead.assigned_salesman_id == User.id)
+        .order_by(Lead.score.desc(), Lead.id)
+    ).all()
+    return [(lead, name or "") for lead, name in rows]
 
 
 def _week() -> tuple[date, date]:

@@ -2,7 +2,7 @@
 
 Backend for the White Light Trading sales tool. White Light is a B2B wholesale company in Bahrain. Tally Prime stays the source of truth for stock and invoices. This app reads exports from Tally and keeps a record of what the sales team does.
 
-The lead desk is at [http://127.0.0.1:8000/](http://127.0.0.1:8000/). A salesman sees his leads and a WhatsApp message. A manager or the CEO sees the week, assigns new leads, and can export a CSV. Sample businesses load once so the screens are not empty. They are fictional. The app does not search the web for leads. A sample-data demo of the screens runs at [mohamedalsayed12.github.io/whitelight-lead-bot-demo](https://mohamedalsayed12.github.io/whitelight-lead-bot-demo/).
+The lead desk is at [http://127.0.0.1:8000/](http://127.0.0.1:8000/). A salesman sees his leads and a WhatsApp message. A manager or the CEO sees the week, assigns new leads, and can export a CSV. With `SAMPLE_LEADS=true` (the value in `.env.example`), sample businesses load once so the screens are not empty. They are fictional. The app does not search the web for leads. A sample-data demo of the screens runs at [mohamedalsayed12.github.io/whitelight-lead-bot-demo](https://mohamedalsayed12.github.io/whitelight-lead-bot-demo/).
 
 ## What works
 
@@ -27,6 +27,9 @@ The lead desk is at [http://127.0.0.1:8000/](http://127.0.0.1:8000/). A salesman
 - `GET /cheques/due` lists received and deposited cheques due today through seven days ahead. `GET /cheques/bounced` lists bounced cheques. A salesman only sees clients assigned to them.
 - `GET /reorder` lists active products whose available quantity is at or below the reorder level, including how many are on open orders. A manager or admin can call it.
 - `GET /summary` is the CEO's daily summary: today's orders, cheques collected today, total overdue, and the reorder list. **Admin only.**
+- `GET /leads/mine` lists the logged-in salesman's leads, highest score first, each with a ready WhatsApp message. `GET /leads/{id}` shows one lead. A salesman only sees leads assigned to them.
+- `POST /leads/{id}/status` moves a lead to `new`, `contacted`, `quote_sent`, or `won`. A salesman can only change their own leads.
+- `GET /leads/overview` is the manager's week: new, contacted, quoted and won counts, per salesman and per source, plus leads still waiting for a salesman. `POST /leads/{id}/assign` gives a lead to a salesman. `GET /leads/export` downloads every lead as CSV. A manager or admin can call these.
 
 Roles are `admin` (CEO), `manager` (operations manager), and `salesman`.
 
@@ -45,7 +48,7 @@ docker compose up -d
 
 Then open [http://127.0.0.1:8000/](http://127.0.0.1:8000/) for the lead screens. The API docs stay at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
-Sample salesman: `ahmed@example.com` / `password123`. The CEO signs in with `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `.env` and sees the weekly overview. Yusuf and Ravi use the same sample password.
+Sample salesman: `ahmed@example.com` / `password123`. The CEO signs in with `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `.env` and sees the weekly overview. Yusuf and Ravi use the same sample password. These accounts exist only when `SAMPLE_LEADS=true`. The setting is off when the variable is missing, so a server does not get accounts with a published password by accident.
 
 1. Call `POST /auth/login` with `ADMIN_EMAIL` and `ADMIN_PASSWORD` from `.env`.
 2. Click **Authorize** and paste the `access_token` only, without the word `Bearer`.
@@ -151,7 +154,8 @@ Admin creates a manager:
 - Login tokens last `JWT_EXPIRE_MINUTES` (8 hours by default). There is no refresh token.
 - Emails are stored in lowercase, so `Ada@Example.com` and `ada@example.com` are the same user.
 - Timestamps are timezone-aware UTC in the database. The business timezone is Asia/Bahrain. Order history returns `changed_at` in UTC. Overdue days use today's date in Asia/Bahrain.
-- Money and stock quantities are `Numeric(12, 3)`. The Bahraini dinar has 3 decimal places, and Tally quantities can be fractional. Do not use floats.
+- Money and stock quantities are `Numeric(12, 3)`. The Bahraini dinar has 3 decimal places, and Tally quantities can be fractional. Do not use floats. An amount or quantity above 999,999,999.999 does not fit, so the API answers 422 and an import reports that row instead of failing.
+- Each line amount (quantity x unit price) is rounded to 3 places with halves rounded up, as on an invoice: 2.5 x 1.001 = 2.5025 becomes 2.503. A quote total and the daily orders total are the sum of those rounded lines, so the lines on a quote PDF add up to its total. The rounding code is in `app/services/money.py`.
 - A stock import sets `stock_on_hand` to the quantity in the file. It does not add to the old quantity, and products missing from the file are left as they are. Category, unit, reorder level, and active are not in the export, so a re-import does not wipe them. A new product starts as category blank, unit `pcs`, reorder level 0, and active.
 - An invoice is identified by its number. Importing the same file again updates that invoice. A client is matched by name, ignoring case. A name the app has not seen becomes a client of type `other`, with no price list and a credit limit of 0.
 - Invoice dates are calendar dates (`YYYY-MM-DD`), not UTC timestamps. User `created_at` is still stored in UTC.
@@ -164,6 +168,9 @@ Admin creates a manager:
 - Account status: `on_hold` if the outstanding total is over the credit limit, or any money is more than 90 days past due. `warning` if something is overdue but the client is not on hold. Matching the credit limit exactly is still `ok`. A client created from a Tally import has a credit limit of 0, so any unpaid invoice puts them on hold until a manager raises the limit.
 - Pending cheques are those marked received or deposited. Cleared and bounced cheques are not pending. Money that is not due yet is outstanding, but it is not in an overdue bucket. Due today counts as 0 days late (the 0-30 bucket). 90 days late is still a warning. 91 days is on hold.
 - The `users.role` column is text with a check constraint, not a Postgres enum, so adding a role later is a normal migration.
+- A failed login checks a bcrypt hash even when the email is unknown, so the response time does not show which emails have accounts.
+- A lead marked `quote_sent` or `won` gets `quote_sent_on`. Moving it back to `new` or `contacted` clears that date.
+- The lead CSV export puts a `'` in front of any text cell that starts with `=`, `+`, `-` or `@`, so Excel does not run a lead name from a tender list as a formula. A plain phone number such as `+97317000000` is left as it is.
 
 ## Layout
 
@@ -175,7 +182,8 @@ app/
   models.py          users, products, clients, invoices, orders, quotes
   schemas.py         request and response models
   routers/           HTTP only
-  services/          passwords, imports, stock, accounts, orders, quotes, cheques
+  services/          passwords, imports, stock, accounts, orders, quotes, cheques, leads, money
+  static/            the lead desk screens (plain HTML, CSS and JavaScript)
 alembic/             migrations
 tests/
 docker-compose.yml

@@ -184,3 +184,25 @@ def test_me_returns_the_token_owner(client):
     assert ada.json()["role"] == "salesman"
     assert ben.status_code == 200
     assert ben.json()["email"] == "ben@example.com"
+
+
+def test_login_with_an_unknown_email_still_checks_a_password_hash(client, monkeypatch):
+    """Otherwise an unknown email answers faster, which tells an attacker who has an account."""
+    from app.services import auth
+
+    checked = []
+    real_verify = auth.verify_password
+
+    def counting_verify(password, hashed):
+        checked.append(hashed)
+        return real_verify(password, hashed)
+
+    monkeypatch.setattr(auth, "verify_password", counting_verify)
+
+    response = client.post(
+        "/auth/login",
+        json={"email": "nobody@example.com", "password": "password123"},
+    )
+
+    assert response.status_code == 401
+    assert checked == [auth._UNKNOWN_USER_HASH]

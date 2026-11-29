@@ -1,5 +1,6 @@
 import csv
 import io
+import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -35,6 +36,24 @@ from app.services.leads import (
 )
 
 router = APIRouter(prefix="/leads", tags=["leads"])
+
+# A spreadsheet runs a cell that starts with one of these as a formula.
+# Lead names come from tender lists and exhibition sheets, so they are not trusted.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+PHONE = re.compile(r"\+?[0-9 ]+")
+
+
+def _cell(value: str) -> str:
+    if value.startswith(FORMULA_START):
+        return "'" + value
+    return value
+
+
+def _phone_cell(value: str) -> str:
+    """A plain phone number such as +97317000000 is left as it is."""
+    if PHONE.fullmatch(value):
+        return value
+    return _cell(value)
 
 
 def _require_manager(current_user: Annotated[User, Depends(get_current_user)]) -> User:
@@ -133,22 +152,20 @@ def export_csv(
     db: Annotated[Session, Depends(get_db)],
     _manager: Annotated[User, Depends(_require_manager)],
 ) -> Response:
-    report = overview(db)
-    names = {user_id: name for user_id, name in report.salesmen}
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(["name", "category", "area", "score", "status", "source", "salesman", "phone"])
-    for lead in rows_for_export(db):
+    for lead, salesman_name in rows_for_export(db):
         writer.writerow(
             [
-                lead.name,
-                lead.category,
-                lead.area,
+                _cell(lead.name),
+                _cell(lead.category),
+                _cell(lead.area),
                 lead.score,
                 lead.status.value,
                 lead.source.value,
-                names.get(lead.assigned_salesman_id, ""),
-                lead.phone,
+                _cell(salesman_name),
+                _phone_cell(lead.phone),
             ]
         )
     return Response(

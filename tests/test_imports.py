@@ -269,3 +269,45 @@ def test_receivables_import_reports_bad_rows(client, add_user, login):
         assert invoice.amount == Decimal("1250.000")
     finally:
         db.close()
+
+
+def test_stock_import_reports_nan_and_oversized_quantities_instead_of_crashing(client, add_user, login):
+    token = _manager(add_user, login)
+    content = (
+        "sku,name,quantity\n"
+        "WL-1,Lamp,NaN\n"
+        "WL-2,Lamp,sNaN\n"
+        "WL-3,Lamp,Infinity\n"
+        "WL-4,Lamp,1000000000\n"
+        "WL-5,Lamp,1" + "0" * 40 + "\n"
+        "WL-6,Lamp,999999999.999\n"
+    ).encode()
+
+    response = _upload(client, "/imports/stock", token, content)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["imported"] == 1
+    assert body["errors"] == [
+        {"row": 2, "message": "quantity must be a number"},
+        {"row": 3, "message": "quantity must be a number"},
+        {"row": 4, "message": "quantity must be a number"},
+        {"row": 5, "message": "quantity cannot be more than 999999999.999"},
+        {"row": 6, "message": "quantity cannot be more than 999999999.999"},
+    ]
+
+
+def test_receivables_import_reports_an_amount_too_big_for_the_database(client, add_user, login):
+    token = _manager(add_user, login)
+    content = (
+        "client,invoice_number,issue_date,due_date,amount,amount_paid\n"
+        "Gulf Hotel,INV-1,2026-10-01,2026-10-15,1000000000,0\n"
+        "Gulf Hotel,INV-2,2026-10-01,2026-10-15,10.000,0\n"
+    ).encode()
+
+    response = _upload(client, "/imports/receivables", token, content)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["imported"] == 1
+    assert body["errors"] == [{"row": 2, "message": "amount cannot be more than 999999999.999"}]

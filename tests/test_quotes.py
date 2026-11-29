@@ -258,3 +258,43 @@ def test_duplicate_line_is_422_and_unknown_quote_is_404(client, add_user, login)
 
     assert duplicate.status_code == 422
     assert missing.status_code == 404
+
+
+def test_quote_total_is_the_sum_of_the_rounded_lines(client, add_user, login):
+    sam = add_user(email="sam@example.com", role=UserRole.salesman, full_name="Sam")
+    add_user(email="manager@example.com", role=UserRole.manager, full_name="Maha")
+    manager = login("manager@example.com")
+    salesman = login("sam@example.com")
+    _add_product("WL-100", "Floor lamp")
+    _add_product("WL-200", "Bath towel")
+    client_id = _add_client("Gulf Hotel", sam.id)
+    _set_price(client, manager, "WL-100", "1.001")
+    _set_price(client, manager, "WL-200", "1.001")
+    _assign_list(client, manager, client_id)
+    lines = [{"sku": "WL-100", "quantity": "2.5"}, {"sku": "WL-200", "quantity": "2.5"}]
+
+    created = _quote(client, salesman, client_id, lines)
+    pdf = client.get(f"/quotes/{created.json()['id']}/pdf", headers=_headers(salesman))
+
+    # 2.5 x 1.001 = 2.5025. Half-up gives 2.503 a line, so the total is 5.006,
+    # not 5.005 under lines that read 2.502 + 2.502.
+    assert created.status_code == 201, created.text
+    assert created.json()["total"] == "5.006"
+    text = pdf.content.decode("latin-1")
+    assert text.count("= 2.503 BHD") == 2
+    assert "Total: 5.006 BHD" in text
+
+
+def test_a_price_too_big_for_the_database_is_422(client, add_user, login):
+    add_user(email="manager@example.com", role=UserRole.manager, full_name="Maha")
+    manager = login("manager@example.com")
+    _add_product("WL-100", "Floor lamp")
+
+    response = client.put(
+        "/price-lists/hotel/items",
+        headers=_headers(manager),
+        json={"sku": "WL-100", "unit_price": "1000000000"},
+    )
+
+    assert response.status_code == 422
+    assert "cannot be more than 999999999.999" in response.text

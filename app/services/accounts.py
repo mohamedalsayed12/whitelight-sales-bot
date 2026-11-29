@@ -8,10 +8,9 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Cheque, ChequeStatus, Client, Invoice, User, UserRole
+from app.services.money import ZERO, money
 
 BAHRAIN = ZoneInfo("Asia/Bahrain")
-PLACES = Decimal("0.001")
-ZERO = Decimal("0.000")
 PENDING = (ChequeStatus.received, ChequeStatus.deposited)
 
 
@@ -147,4 +146,4 @@ def total_overdue(db: Session) -> Decimal:
 
 
 def _money(value: Decimal) -> Decimal:
-    return value.quantize(PLACES)
+    return money(value)

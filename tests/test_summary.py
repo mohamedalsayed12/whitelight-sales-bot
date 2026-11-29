@@ -234,3 +234,20 @@ def test_daily_summary_is_for_the_ceo_and_uses_the_bahrain_day(client, add_user,
     assert body["total_overdue"] == "10.000"
     assert [item["sku"] for item in body["reorder"]] == ["WL-100"]
     assert admin.id > 0
+
+
+def test_orders_total_adds_up_rounded_lines(client, add_user, login, today):
+    """Each line is rounded half-up to the fils before the lines are added up."""
+    add_user(email="ceo@example.com", role=UserRole.admin, full_name="CEO")
+    sam = add_user(email="sam@example.com", role=UserRole.salesman, full_name="Sam")
+    ceo = login("ceo@example.com")
+    client_id = _add_client(sam.id)
+    product_id = _add_product("WL-100", "20", "5")
+    noon_today = datetime(2026, 10, 20, 9, tzinfo=timezone.utc)
+    _add_order(client_id, sam.id, product_id, "2.5", "1.001", noon_today)
+    _add_order(client_id, sam.id, product_id, "2.5", "1.001", noon_today)
+
+    body = client.get("/summary", headers=_headers(ceo)).json()
+
+    # 2.5 x 1.001 = 2.5025, which an invoice shows as 2.503. Two of them make 5.006.
+    assert body["orders_total"] == "5.006"
